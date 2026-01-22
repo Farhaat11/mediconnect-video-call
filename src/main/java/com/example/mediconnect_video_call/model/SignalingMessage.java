@@ -2,6 +2,13 @@ package com.example.mediconnect_video_call.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 
+/**
+ * Message format for WebRTC signaling.
+ * type: JOIN, OFFER, ANSWER, ICE
+ * appointmentId: Room identifier for the video call
+ * sdp: Session Description Protocol data (for OFFER/ANSWER)
+ * candidate: ICE candidate data (for ICE messages)
+ */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class SignalingMessage {
 

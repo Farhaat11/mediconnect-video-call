@@ -7,6 +7,10 @@ import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
 
+/**
+ * Configures WebSocket endpoint for video call signaling.
+ * Clients connect to ws://<host>/ws/video to establish signaling channel.
+ */
 @Configuration
 @EnableWebSocket
 public class WebSocketConfig implements WebSocketConfigurer {
@@ -16,7 +20,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(signalingHandler(), WEBSOCKET_ENDPOINT)
-                .setAllowedOrigins("*");
+                .setAllowedOrigins("*"); // Allow connections from any origin (adjust for production)
     }
 
     @Bean

@@ -16,10 +16,17 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
+/**
+ * Handles WebSocket signaling for WebRTC video calls.
+ * Manages room-based peer-to-peer connections (doctor-patient video calls).
+ * Forwards WebRTC signaling messages (OFFER, ANSWER, ICE candidates) between
+ * peers.
+ */
 public class SignalingHandler extends TextWebSocketHandler {
 
     private static final Logger logger = LoggerFactory.getLogger(SignalingHandler.class);
 
+    // Message types for WebRTC signaling flow
     private static final String MESSAGE_TYPE_JOIN = "JOIN";
     private static final String MESSAGE_TYPE_OFFER = "OFFER";
     private static final String MESSAGE_TYPE_ANSWER = "ANSWER";
@@ -28,9 +35,10 @@ public class SignalingHandler extends TextWebSocketHandler {
     private static final String MESSAGE_TYPE_ROOM_JOINED = "ROOM_JOINED";
 
     private static final String ATTR_APPOINTMENT_ID = "appointmentId";
-    private static final int MAX_ROOM_SIZE = 2;
+    private static final int MAX_ROOM_SIZE = 2; // One doctor + one patient
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    // Rooms mapped by appointmentId, each containing max 2 WebSocket sessions
     private final Map<String, Set<WebSocketSession>> rooms = new ConcurrentHashMap<>();
 
     @Override
@@ -38,6 +46,11 @@ public class SignalingHandler extends TextWebSocketHandler {
         logger.info("WebSocket connection established: {}", session.getId());
     }
 
+    /**
+     * Routes incoming messages to appropriate handlers based on message type.
+     * JOIN: User joins a video call room
+     * OFFER/ANSWER/ICE: WebRTC signaling messages forwarded to peer
+     */
     @Override
     protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
         String payload = message.getPayload();
@@ -64,6 +77,12 @@ public class SignalingHandler extends TextWebSocketHandler {
         }
     }
 
+    /**
+     * Handles user joining a video call room.
+     * - Creates room if doesn't exist
+     * - Rejects if room is full (max 2 users)
+     * - Notifies existing user that peer has joined
+     */
     private void handleJoin(WebSocketSession session, String appointmentId) throws IOException {
         rooms.computeIfAbsent(appointmentId, k -> Collections.synchronizedSet(new HashSet<>()));
         Set<WebSocketSession> room = rooms.get(appointmentId);
@@ -83,6 +102,7 @@ public class SignalingHandler extends TextWebSocketHandler {
         sendRoomJoinedConfirmation(session, appointmentId, room.size() > 1);
     }
 
+    // Notify existing room member that a new user has joined
     private void notifyExistingMembers(Set<WebSocketSession> room, String appointmentId)
             throws IOException {
         for (WebSocketSession existingSession : room) {
@@ -92,6 +112,8 @@ public class SignalingHandler extends TextWebSocketHandler {
         }
     }
 
+    // Confirm to joining user that they successfully joined, and if peer is already
+    // present
     private void sendRoomJoinedConfirmation(WebSocketSession session, String appointmentId,
             boolean hasPeer) throws IOException {
         Map<String, Object> response = Map.of(
@@ -117,6 +139,12 @@ public class SignalingHandler extends TextWebSocketHandler {
         session.sendMessage(new TextMessage(objectMapper.writeValueAsString(message)));
     }
 
+    /**
+     * Forwards WebRTC signaling messages (OFFER, ANSWER, ICE) to the other peer in
+     * the room.
+     * This enables peer-to-peer WebRTC connection setup without server processing
+     * the media.
+     */
     private void handleForwarding(WebSocketSession senderSession, String appointmentId,
             TextMessage message) throws IOException {
         Set<WebSocketSession> room = rooms.get(appointmentId);
@@ -129,6 +157,7 @@ public class SignalingHandler extends TextWebSocketHandler {
 
         logger.debug("Forwarding message to room {}", appointmentId);
 
+        // Send message to everyone in room except the sender
         for (WebSocketSession session : room) {
             if (session.isOpen() && !session.getId().equals(senderSession.getId())) {
                 session.sendMessage(message);
@@ -137,6 +166,10 @@ public class SignalingHandler extends TextWebSocketHandler {
         }
     }
 
+    /**
+     * Cleanup when user disconnects.
+     * Removes user from room and deletes empty rooms.
+     */
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
         String appointmentId = (String) session.getAttributes().get(ATTR_APPOINTMENT_ID);
