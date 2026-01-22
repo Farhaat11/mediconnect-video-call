@@ -10,13 +10,16 @@ import org.springframework.security.web.SecurityFilterChain;
 @EnableWebSecurity
 public class SecurityConfig {
 
+    private static final String WEBSOCKET_PATH_PATTERN = "/ws/**";
+
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
                 .authorizeHttpRequests(authorize -> authorize
-                        .requestMatchers("/ws/**").permitAll()
+                        .requestMatchers(WEBSOCKET_PATH_PATTERN).permitAll()
                         .anyRequest().authenticated())
-                .csrf(csrf -> csrf.ignoringRequestMatchers("/ws/**")); // Disable CSRF for WebSockets if needed
+                .csrf(csrf -> csrf.ignoringRequestMatchers(WEBSOCKET_PATH_PATTERN));
+
         return http.build();
     }
 }

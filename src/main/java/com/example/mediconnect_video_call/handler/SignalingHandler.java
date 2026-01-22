@@ -1,7 +1,9 @@
 package com.example.mediconnect_video_call.handler;
 
+import com.example.mediconnect_video_call.model.SignalingMessage;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -16,14 +18,24 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class SignalingHandler extends TextWebSocketHandler {
 
+    private static final Logger logger = LoggerFactory.getLogger(SignalingHandler.class);
+
+    private static final String MESSAGE_TYPE_JOIN = "JOIN";
+    private static final String MESSAGE_TYPE_OFFER = "OFFER";
+    private static final String MESSAGE_TYPE_ANSWER = "ANSWER";
+    private static final String MESSAGE_TYPE_ICE = "ICE";
+    private static final String MESSAGE_TYPE_USER_JOINED = "USER_JOINED";
+    private static final String MESSAGE_TYPE_ROOM_JOINED = "ROOM_JOINED";
+
+    private static final String ATTR_APPOINTMENT_ID = "appointmentId";
+    private static final int MAX_ROOM_SIZE = 2;
+
     private final ObjectMapper objectMapper = new ObjectMapper();
-    // Map of appointmentId -> Set of WebSocketSession
     private final Map<String, Set<WebSocketSession>> rooms = new ConcurrentHashMap<>();
 
     @Override
-    public void afterConnectionEstablished(WebSocketSession session) throws Exception {
-        // Connection established, but we don't know the room yet until JOIN message
-        System.out.println("New WebSocket connection: " + session.getId());
+    public void afterConnectionEstablished(WebSocketSession session) {
+        logger.info("WebSocket connection established: {}", session.getId());
     }
 
     @Override
@@ -33,21 +45,22 @@ public class SignalingHandler extends TextWebSocketHandler {
         String appointmentId = signalingMessage.getAppointmentId();
 
         if (appointmentId == null) {
-            System.err.println("No appointmentId in message");
+            logger.error("Received message without appointmentId from session {}", session.getId());
             return;
         }
 
         switch (signalingMessage.getType()) {
-            case "JOIN":
+            case MESSAGE_TYPE_JOIN:
                 handleJoin(session, appointmentId);
                 break;
-            case "OFFER":
-            case "ANSWER":
-            case "ICE":
+            case MESSAGE_TYPE_OFFER:
+            case MESSAGE_TYPE_ANSWER:
+            case MESSAGE_TYPE_ICE:
                 handleForwarding(session, appointmentId, message);
                 break;
             default:
-                System.err.println("Unknown message type: " + signalingMessage.getType());
+                logger.warn("Unknown message type '{}' from session {}",
+                        signalingMessage.getType(), session.getId());
         }
     }
 
@@ -55,104 +68,94 @@ public class SignalingHandler extends TextWebSocketHandler {
         rooms.computeIfAbsent(appointmentId, k -> Collections.synchronizedSet(new HashSet<>()));
         Set<WebSocketSession> room = rooms.get(appointmentId);
 
-        if (room.size() >= 2) {
-            System.out.println("Room " + appointmentId + " is full");
+        if (room.size() >= MAX_ROOM_SIZE) {
+            logger.warn("Room {} is full, rejecting session {}", appointmentId, session.getId());
             return;
         }
 
-        // Notify existing members that someone joined
-        for (WebSocketSession s : room) {
-            if (s.isOpen()) {
-                String userJoinedMsg = String.format("{\"type\":\"USER_JOINED\", \"appointmentId\":\"%s\"}",
-                        appointmentId);
-                s.sendMessage(new TextMessage(userJoinedMsg));
-            }
-        }
+        notifyExistingMembers(room, appointmentId);
 
         room.add(session);
-        session.getAttributes().put("appointmentId", appointmentId);
-        System.out.println("Session " + session.getId() + " joined room " + appointmentId);
+        session.getAttributes().put(ATTR_APPOINTMENT_ID, appointmentId);
 
-        // Notify the new member about the room state
-        boolean hasPeer = room.size() > 1;
-        String roomJoinedMsg = String.format("{\"type\":\"ROOM_JOINED\", \"appointmentId\":\"%s\", \"hasPeer\":%b}",
-                appointmentId, hasPeer);
-        session.sendMessage(new TextMessage(roomJoinedMsg));
+        logger.info("Session {} joined room {}", session.getId(), appointmentId);
+
+        sendRoomJoinedConfirmation(session, appointmentId, room.size() > 1);
     }
 
-    private void handleForwarding(WebSocketSession session, String appointmentId, TextMessage message)
+    private void notifyExistingMembers(Set<WebSocketSession> room, String appointmentId)
             throws IOException {
-        Set<WebSocketSession> room = rooms.get(appointmentId);
-        if (room != null) {
-            System.out.println("Forwarding message " + message.getPayload() + " to room " + appointmentId);
-            for (WebSocketSession s : room) {
-                // Don't echo back to sender
-                if (s.isOpen() && !s.getId().equals(session.getId())) {
-                    s.sendMessage(message);
-                    System.out.println("Sent to session: " + s.getId());
-                }
+        for (WebSocketSession existingSession : room) {
+            if (existingSession.isOpen()) {
+                sendMessage(existingSession, MESSAGE_TYPE_USER_JOINED, appointmentId, null);
             }
+        }
+    }
+
+    private void sendRoomJoinedConfirmation(WebSocketSession session, String appointmentId,
+            boolean hasPeer) throws IOException {
+        Map<String, Object> response = Map.of(
+                "type", MESSAGE_TYPE_ROOM_JOINED,
+                "appointmentId", appointmentId,
+                "hasPeer", hasPeer);
+        session.sendMessage(new TextMessage(objectMapper.writeValueAsString(response)));
+    }
+
+    private void sendMessage(WebSocketSession session, String type, String appointmentId,
+            Object payload) throws IOException {
+        Map<String, Object> message;
+        if (payload == null) {
+            message = Map.of(
+                    "type", type,
+                    "appointmentId", appointmentId);
         } else {
-            System.err.println("Room not found for forwarding: " + appointmentId);
+            message = Map.of(
+                    "type", type,
+                    "appointmentId", appointmentId,
+                    "payload", payload);
+        }
+        session.sendMessage(new TextMessage(objectMapper.writeValueAsString(message)));
+    }
+
+    private void handleForwarding(WebSocketSession senderSession, String appointmentId,
+            TextMessage message) throws IOException {
+        Set<WebSocketSession> room = rooms.get(appointmentId);
+
+        if (room == null) {
+            logger.error("Room {} not found for forwarding from session {}",
+                    appointmentId, senderSession.getId());
+            return;
+        }
+
+        logger.debug("Forwarding message to room {}", appointmentId);
+
+        for (WebSocketSession session : room) {
+            if (session.isOpen() && !session.getId().equals(senderSession.getId())) {
+                session.sendMessage(message);
+                logger.debug("Message forwarded to session {}", session.getId());
+            }
         }
     }
 
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
-        String appointmentId = (String) session.getAttributes().get("appointmentId");
-        if (appointmentId != null) {
-            Set<WebSocketSession> room = rooms.get(appointmentId);
-            if (room != null) {
-                room.remove(session);
-                System.out.println("Session " + session.getId() + " removed from room " + appointmentId);
+        String appointmentId = (String) session.getAttributes().get(ATTR_APPOINTMENT_ID);
 
-                if (room.isEmpty()) {
-                    rooms.remove(appointmentId);
-                    System.out.println("Room " + appointmentId + " is empty and removed");
-                }
+        if (appointmentId == null) {
+            return;
+        }
+
+        Set<WebSocketSession> room = rooms.get(appointmentId);
+        if (room != null) {
+            room.remove(session);
+            logger.info("Session {} removed from room {}", session.getId(), appointmentId);
+
+            if (room.isEmpty()) {
+                rooms.remove(appointmentId);
+                logger.info("Room {} is empty and removed", appointmentId);
             }
         }
+
         super.afterConnectionClosed(session, status);
-    }
-
-    // Inner class for message mapping
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    private static class SignalingMessage {
-        private String type;
-        private String appointmentId;
-        private Object sdp;
-        private Object candidate;
-
-        public String getType() {
-            return type;
-        }
-
-        public void setType(String type) {
-            this.type = type;
-        }
-
-        public String getAppointmentId() {
-            return appointmentId;
-        }
-
-        public void setAppointmentId(String appointmentId) {
-            this.appointmentId = appointmentId;
-        }
-
-        public Object getSdp() {
-            return sdp;
-        }
-
-        public void setSdp(Object sdp) {
-            this.sdp = sdp;
-        }
-
-        public Object getCandidate() {
-            return candidate;
-        }
-
-        public void setCandidate(Object candidate) {
-            this.candidate = candidate;
-        }
     }
 }

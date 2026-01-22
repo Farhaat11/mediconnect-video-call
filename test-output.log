@@ -1,0 +1,24 @@
+Starting test
+Connecting client A
+Connecting client B
+Sending JOIN from A
+Sending JOIN from B
+Sending OFFER from A
+Waiting for OFFER at B
+Received at B: null
+Starting test
+Connecting client A
+Connecting client B
+Sending JOIN from A
+Sending JOIN from B
+Sending OFFER from A
+Waiting for OFFER at B
+Received at B: null
+Starting test
+Connecting client A
+Connecting client B
+Sending JOIN from A
+Sending JOIN from B
+Sending OFFER from A
+Waiting for OFFER at B
+Received at B: {"type":"ROOM_JOINED", "appointmentId":"appt-123", "hasPeer":true}

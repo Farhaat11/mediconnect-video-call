@@ -11,9 +11,11 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 @EnableWebSocket
 public class WebSocketConfig implements WebSocketConfigurer {
 
+    private static final String WEBSOCKET_ENDPOINT = "/ws/video";
+
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
-        registry.addHandler(signalingHandler(), "/ws/video")
+        registry.addHandler(signalingHandler(), WEBSOCKET_ENDPOINT)
                 .setAllowedOrigins("*");
     }
 
